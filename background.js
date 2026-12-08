@@ -191,9 +191,11 @@ async function processAutoSave(tab, url) {
   let prize = null;
 
   // Try to get detected days and prize from content script
-  if (tab.url.includes("x.com") || tab.url.includes("twitter.com") || tab.url.includes("gleam.io") || tab.url.includes("sweepwidget.com")) {
+  const isSupportedSite = (tab.url && (tab.url.includes("x.com") || tab.url.includes("twitter.com") || tab.url.includes("gleam.io") || tab.url.includes("sweepwidget.com"))) ||
+                          (url && (url.includes("x.com") || url.includes("twitter.com") || url.includes("gleam.io") || url.includes("sweepwidget.com")));
+  if (isSupportedSite) {
     try {
-      const response = await chrome.tabs.sendMessage(tab.id, { action: "getDetectedDays" });
+      const response = await chrome.tabs.sendMessage(tab.id, { action: "getDetectedDays", url: url });
       console.log("[Background] Response from content script:", response);
       if (response) {
         if (response.result) {
@@ -233,7 +235,7 @@ async function processAutoSave(tab, url) {
 
       // Try to get Tweet Date as base
       try {
-        const response = await chrome.tabs.sendMessage(tab.id, { action: "getPageDate" });
+        const response = await chrome.tabs.sendMessage(tab.id, { action: "getPageDate", url: url });
         if (response && response.dateStr) {
           baseDate = new Date(response.dateStr);
         }

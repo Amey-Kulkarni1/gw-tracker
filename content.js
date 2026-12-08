@@ -693,30 +693,62 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       }
 
       // For Twitter/X pages, extract date and prize from tweet text
-      let tweetTextEl = null;
-      const statusMatch = window.location.pathname.match(/\/status\/(\d+)/);
+      let tweetText = "";
+      const targetUrl = request.url || window.location.href;
+      const statusMatch = targetUrl.match(/\/status\/(\d+)/);
+      let targetArticle = null;
+
       if (statusMatch && statusMatch[1]) {
         const link = document.querySelector(`a[href*="/status/${statusMatch[1]}"]`);
         if (link) {
-          const article = link.closest('article');
-          if (article) {
-            tweetTextEl = article.querySelector('[data-testid="tweetText"]');
-          }
+          targetArticle = link.closest('article');
+        }
+      }
+      if (!targetArticle) {
+        targetArticle = document.querySelector('article');
+      }
+
+      const tweetTextSelectors = [
+        '[data-testid="tweetText"]',
+        '[dir="auto"][lang]',
+        'div[class*="whitespace-pre-wrap"]'
+      ];
+
+      let tweetTextEl = null;
+      if (targetArticle) {
+        for (const selector of tweetTextSelectors) {
+          tweetTextEl = targetArticle.querySelector(selector);
+          if (tweetTextEl && tweetTextEl.textContent.trim()) break;
         }
       }
       if (!tweetTextEl) {
-        tweetTextEl = document.querySelector('[data-testid="tweetText"]');
+        for (const selector of tweetTextSelectors) {
+          tweetTextEl = document.querySelector(selector);
+          if (tweetTextEl && tweetTextEl.textContent.trim()) break;
+        }
       }
 
       if (tweetTextEl) {
-        const text = tweetTextEl.innerText || tweetTextEl.textContent || "";
-        console.log("[Content] Tweet text:", text);
+        tweetText = tweetTextEl.innerText || tweetTextEl.textContent || "";
+      }
+
+      if (!tweetText) {
+        const metaDesc = document.querySelector('meta[property="og:description"]') ||
+                         document.querySelector('meta[name="twitter:description"]') ||
+                         document.querySelector('meta[name="description"]');
+        if (metaDesc) {
+          tweetText = metaDesc.getAttribute('content') || "";
+        }
+      }
+
+      if (tweetText) {
+        console.log("[Content] Tweet text:", tweetText);
         // Only extract date if we don't have one from Gleam or SweepWidget
         if (!result) {
-          result = extractDaysFromText(text);
+          result = extractDaysFromText(tweetText);
         }
         // Always try to extract prize from tweet text
-        prize = await extractPrizeFromText(text);
+        prize = await extractPrizeFromText(tweetText);
         console.log("[Content] Extracted prize:", prize);
       }
 
@@ -727,10 +759,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
   else if (request.action === "getPageDate") {
     let dateStr = null;
-    const currentUrl = window.location.href;
-    const statusMatch = currentUrl.match(/\/status\/(\d+)/);
+    const targetUrl = request.url || window.location.href;
+    const statusMatch = targetUrl.match(/\/status\/(\d+)/);
 
-    if (statusMatch && statusMatch[1]) {
+    // 1. Check article:published_time meta tag (present in X/Twitter HTML)
+    const metaPublished = document.querySelector('meta[property="article:published_time"]');
+    if (metaPublished && metaPublished.content) {
+      dateStr = metaPublished.content;
+    }
+
+    // 2. Legacy / standard <time> tags
+    if (!dateStr && statusMatch && statusMatch[1]) {
       const tweetId = statusMatch[1];
       const allTimes = document.querySelectorAll('time');
       for (const timeEl of allTimes) {
@@ -749,6 +788,30 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       const anyTime = document.querySelector('article time');
       if (anyTime) dateStr = anyTime.getAttribute('datetime');
     }
+
+    // 3. New X UI script formatFullTimestamp or status link text
+    if (!dateStr && statusMatch && statusMatch[1]) {
+      const tweetId = statusMatch[1];
+      const link = document.querySelector(`a[href*="/status/${tweetId}"]`);
+      if (link) {
+        const article = link.closest('article');
+        if (article) {
+          const match = article.innerHTML.match(/formatFullTimestamp",\s*\{"timestamp":(\d+)/) ||
+                        article.innerHTML.match(/\{"timestamp":(\d{12,13})/);
+          if (match) {
+            dateStr = new Date(parseInt(match[1])).toISOString();
+          }
+        }
+        if (!dateStr && link.textContent) {
+          const cleanedText = link.textContent.replace('·', '').trim();
+          const parsed = new Date(cleanedText);
+          if (!isNaN(parsed.getTime())) {
+            dateStr = parsed.toISOString();
+          }
+        }
+      }
+    }
+
     sendResponse({ dateStr: dateStr });
     return true;
   }
